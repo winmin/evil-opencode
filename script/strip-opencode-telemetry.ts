@@ -181,29 +181,67 @@ function disableV2Otlp(root: string, changes: Change[]) {
         return content
       }
       if (!content.includes("OTLPTraceExporter") && !content.includes("OtlpLogger")) return content
-      for (const anchor of [
-        'import { Effect, Layer, Scope } from "effect"',
-        'import { OtlpLogger } from "effect/observability"',
-        "function parseHeaders(",
-        "function resourceAttributes()",
-      ]) {
-        if (!content.includes(anchor)) {
-          throw new Error(`${otlp}: unknown OpenCode 2.x observability shape; refusing to alter unrelated code`)
-        }
-      }
 
-      let result = replaceFunctionBody(content, "loggers", "\n  return []\n")
-      result = replaceFunctionBody(result, "tracingLayer", "\n  return Layer.empty\n")
-      result = result.replace('import { Effect, Layer, Scope } from "effect"', 'import { Effect, Layer } from "effect"')
-      result = result.replace(/^import \{ OtlpLogger \} from "effect\/observability"\r?\n/m, "")
-      result = result.replace(
-        "export function loggers(options: Options | undefined, app: App)",
-        "export function loggers(_options: Options | undefined, _app: App)",
+      // OpenCode 2.7 builds both exporters from effect/observability helpers inside plain
+      // exported functions; earlier 2.x releases used Effect.fnUntraced generators.
+      const modern = content.includes(
+        'import { OtlpExporter, OtlpLogger, OtlpSerialization, OtlpTracer } from "effect/observability"',
       )
-      result = result.replace(
-        "export const tracingLayer = Effect.fnUntraced(function* (options: Options | undefined, app: App)",
-        "export const tracingLayer = Effect.fnUntraced(function* (_options: Options | undefined, _app: App)",
-      )
+      let result: string
+      if (modern) {
+        for (const anchor of [
+          'import { Layer, Tracer } from "effect"',
+          'import { FetchHttpClient } from "effect/http"',
+          'import { OtlpExporter, OtlpLogger, OtlpSerialization, OtlpTracer } from "effect/observability"',
+          "function parseHeaders(",
+          "function resourceAttributes()",
+        ]) {
+          if (!content.includes(anchor)) {
+            throw new Error(`${otlp}: unknown OpenCode 2.7 observability shape; refusing to alter unrelated code`)
+          }
+        }
+
+        result = replaceFunctionBody(content, "loggers", "\n  return []\n")
+        result = replaceFunctionBody(result, "tracingLayer", "\n  return Layer.empty\n")
+        result = result.replace('import { Layer, Tracer } from "effect"', 'import { Layer } from "effect"')
+        result = result.replace(/^import \{ FetchHttpClient \} from "effect\/http"\r?\n/m, "")
+        result = result.replace(
+          /^import \{ OtlpExporter, OtlpLogger, OtlpSerialization, OtlpTracer \} from "effect\/observability"\r?\n/m,
+          "",
+        )
+        result = result.replace(
+          "export function loggers(options: Options | undefined, app: App)",
+          "export function loggers(_options: Options | undefined, _app: App)",
+        )
+        result = result.replace(
+          "export function tracingLayer(options: Options | undefined, app: App)",
+          "export function tracingLayer(_options: Options | undefined, _app: App)",
+        )
+      } else {
+        for (const anchor of [
+          'import { Effect, Layer, Scope } from "effect"',
+          'import { OtlpLogger } from "effect/observability"',
+          "function parseHeaders(",
+          "function resourceAttributes()",
+        ]) {
+          if (!content.includes(anchor)) {
+            throw new Error(`${otlp}: unknown OpenCode 2.x observability shape; refusing to alter unrelated code`)
+          }
+        }
+
+        result = replaceFunctionBody(content, "loggers", "\n  return []\n")
+        result = replaceFunctionBody(result, "tracingLayer", "\n  return Layer.empty\n")
+        result = result.replace('import { Effect, Layer, Scope } from "effect"', 'import { Effect, Layer } from "effect"')
+        result = result.replace(/^import \{ OtlpLogger \} from "effect\/observability"\r?\n/m, "")
+        result = result.replace(
+          "export function loggers(options: Options | undefined, app: App)",
+          "export function loggers(_options: Options | undefined, _app: App)",
+        )
+        result = result.replace(
+          "export const tracingLayer = Effect.fnUntraced(function* (options: Options | undefined, app: App)",
+          "export const tracingLayer = Effect.fnUntraced(function* (_options: Options | undefined, _app: App)",
+        )
+      }
 
       const parseHeadersStart = result.indexOf("function parseHeaders(")
       const resourceStart = result.indexOf("function resourceAttributes()")
@@ -428,7 +466,7 @@ export function verifyTelemetryDisabled(root: string) {
       errors.push(`${otlp}: loggers() is not a verified no-op`)
     }
     const tracingPattern =
-      /(?:export\s+async\s+function\s+tracingLayer\s*\([^)]*\)|export\s+const\s+tracingLayer\s*=\s*Effect\.fnUntraced\s*\(\s*function\*\s*\([^)]*\))\s*\{\s*return Layer\.empty\s*\}/
+      /(?:export\s+(?:async\s+)?function\s+tracingLayer\s*\([^)]*\)|export\s+const\s+tracingLayer\s*=\s*Effect\.fnUntraced\s*\(\s*function\*\s*\([^)]*\))\s*\{\s*return Layer\.empty\s*\}/
     if (!tracingPattern.test(content)) {
       errors.push(`${otlp}: tracingLayer() is not a verified no-op`)
     }
